@@ -1,0 +1,4 @@
+interface:
+  display_name: "单细胞RNA测序分析"
+  short_description: "单细胞RNA测序数据读取、质控、聚类、注释、差异分析和可视化的完整流程"
+  default_prompt: "帮我分析单细胞RNA测序数据，从数据加载到差异分析的完整流程"

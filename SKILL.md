@@ -1,8 +1,18 @@
 ---
 name: singlecell-rnaseq-analysis
-description: |
-  Single-cell RNA sequencing (scRNA-seq) analysis pipeline for data loading, quality control, clustering, cell type annotation, differential expression analysis, and visualization using R/Seurat. Use when the user asks about: (1) analyzing single-cell RNA-seq data, (2) running Seurat pipelines, (3) cell clustering or cell type annotation, (4) scRNA-seq differential expression analysis, (5) generating UMAP/t-SNE, heatmap, dot plot, or volcano plot visualizations for single-cell data, (6) converting between single-cell data formats (10X, h5ad, SingleCellExperiment), (7) removing doublets from scRNA-seq data, (8) gene set enrichment analysis on single-cell data. The pipeline supports multiple input formats, automated checkpointing, human-in-the-loop cell annotation, species-aware QC, and multiple clustering strategies (manual, recall, CHOIR).
-install_method: upload
+description: >
+  Single-cell RNA sequencing (scRNA-seq) analysis pipeline for data loading,
+  quality control, clustering, cell type annotation, differential expression
+  analysis, and visualization using R/Seurat.
+  Use when the user asks about: (1) analyzing single-cell RNA-seq data,
+  (2) running Seurat pipelines, (3) cell clustering or cell type annotation,
+  (4) scRNA-seq differential expression analysis, (5) generating UMAP/t-SNE,
+  heatmap, dot plot, or volcano plot visualizations for single-cell data,
+  (6) converting between single-cell data formats (10X, h5ad, SingleCellExperiment),
+  (7) removing doublets from scRNA-seq data, (8) gene set enrichment analysis
+  on single-cell data. The pipeline supports multiple input formats, automated
+  checkpointing, human-in-the-loop cell annotation, species-aware QC, and
+  multiple clustering strategies (manual, recall, CHOIR).
 ---
 
 # Single-cell RNA-seq Analysis Pipeline
@@ -37,19 +47,8 @@ between Steps 7 and 8.
 ### Pre-pipeline Setup
 
 1. **Package management**: Load required packages. Check installed versions in
-   `references/r-package-versions.md`. **If any required package is NOT installed,
-   you MUST install it before proceeding — do NOT skip the step or silently fall
-   back to an alternative.** Installation rules:
-   - CRAN packages: `install.packages("pkg", repos = "https://cloud.r-project.org")`
-   - GitHub packages: `remotes::install_github("owner/repo")`
-   - Bioconductor: `BiocManager::install("pkg")`
-   - If a package is not on CRAN, search for its GitHub repository (e.g., via
-     web search or rdrr.io/github) and install from there.
-   - Common non-CRAN packages in this pipeline:
-     - `ggunchull`: `remotes::install_github("sajuukLyu/ggunchull")`
-     - `harmony2`: install from local source or GitHub
-     - `Scimilarity`: Python pip package, not R
-   - Always verify installation succeeded before proceeding.
+   `references/r-package-versions.md`. Do not install packages that are already
+   present unless the user explicitly requests a different version.
 2. **Checkpoint system**: Initialize checkpoint management. See
    `scripts/checkpoint_manager.R` for reusable functions.
 3. **Output directories**: Create `results/{QC,doublets,clustering,visualization,differential_expression,cell_annotation,cell_proportion,gene_set_analysis,checkpoints}/`
@@ -172,43 +171,11 @@ between Steps 7 and 8.
 annotation table (cluster_id | cell_type). Do not proceed to Step 8 until
 explicit user confirmation and annotation input.
 
-**Step 8: Cell Type Annotation — MANDATORY USER CHOICE**
-- **CRITICAL: You MUST use AskUserQuestion to present the user with annotation method
-  options BEFORE proceeding. This step CANNOT be skipped, auto-decided, or defaulted.**
-- Present the following options to the user (via AskUserQuestion):
-
-  **Option 1 -- Scimilarity (Automated, recommended for most datasets)**:
-  - Python-based automated cell type annotation using the Scimilarity model v1.1
-  - Requires Python environment with `scimilarity` package installed
-  - Workflow: Export Seurat data → Python `CellAnnotation.annotate_dataset()` → Import annotations back to R
-  - Produces detailed cell type labels (203 classes), which should be simplified to broad categories
-  - Key code:
-    ```python
-    from scimilarity import CellAnnotation, lognorm_counts
-    model = CellAnnotation(model_path=MODEL_PATH)
-    adata = lognorm_counts(adata)  # requires raw counts in adata.layers["counts"]
-    adata = model.annotate_dataset(adata)
-    # Annotation column is "celltype_hint"
-    ```
-
-  **Option 2 -- CHOIR (Hierarchical Auto-clustering with built-in annotation)**:
-  - If the user chose CHOIR for clustering (Step 6), annotation labels may already be available
-  - Check if CHOIR output includes cluster annotations; if so, apply them directly
-  - Otherwise, proceed with manual or other automated annotation
-
-  **Option 3 -- recall (Auto-clustering with built-in annotation)**:
-  - If the user chose recall for clustering (Step 6), check for built-in annotation output
-  - Otherwise, proceed with manual or other automated annotation
-
-  **Option 4 -- Manual Annotation**:
-  - Use the marker genes from Step 7 to manually assign cell type identities
-  - The user provides a mapping table (cluster_id → cell_type)
-  - Apply via `AddMetaData()` or direct assignment to `seurat_obj$cell_type`
-
-- **Do NOT proceed to downstream analysis until cell type annotation is complete.**
-- After annotation, ensure `cell_type` is a factor with no duplicate levels.
-- Generate annotated UMAP using scop `CellDimPlot()` or ggunchull + ggrepel style.
-- Generate cell-type marker heatmap and dot plot.
+**Step 8: Cell Type Annotation**
+- Apply user-provided annotations to clusters via AddMetaData
+- Ensure cell_type is a factor with no duplicate levels
+- Generate annotated UMAP using scop `CellDimPlot()` or enhanced style
+- Generate cell-type marker heatmap and dot plot
 - Save checkpoint: `checkpoint_08_annotation.RData`
 
 **Step 9: Inter-group Differential Analysis**
@@ -278,132 +245,11 @@ explicit user confirmation and annotation input.
   - `DEtestPlot()` for volcano/DE result plots
   - `CellStatPlot()` for cell proportion/statistics plots
 - When scop is not available or too heavy, use custom ggplot2 implementations
-  following the styles below. See `references/visualization-reference.md`.
-
-#### UMAP with ggunchull Hulls (from UMP优化脚本)
-- Use `ggunchull::stat_unchull()` to draw alpha-convex hull outlines around cell groups
-- Color points by fine `cell_type`, hulls by coarse `main_type`
-- Add `ggrepel::geom_text_repel()` for main_type labels at median positions
-- Arrow axes via `axis.line = element_line(arrow = arrow(type = "closed"))`
-- Full template:
-  ```r
-  library(ggunchull)
-  library(ggrepel)
-  # Define main_type mapping for hull grouping (e.g., Myeloid, T/NK, B/Plasma, Stromal)
-  # Compute median label positions
-  main_type_med <- meta_umap %>%
-    group_by(main_type) %>%
-    summarise(UMAP_1 = median(UMAP_1), UMAP_2 = median(UMAP_2))
-  # Color palette (36 colors for diverse cell types)
-  cols <- c(colorRampPalette(c("#1f78b4", "#a6cee3"))(3),
-            colorRampPalette(c("#33a02c", "#b2df8a"))(3), "#df65b0",
-            colorRampPalette(c("#fdbf6f", "#ff7f00"))(3),
-            "#696969", "#d8bfd8", "#008b00", "#fb9a99", "#8b5a2b", "#da70d6",
-            colorRampPalette(c("#66cdaa", "#5f9ea0"))(2),
-            colorRampPalette(c("#cab2d6", "#6a3d9a"))(6),
-            "#1c6597", "#cc6805", "#c6abd4", "#569395", "#dc65d8", "#f99190",
-            "#057605", "#575757")
-  ggplot(meta_umap, aes(x = UMAP_1, y = UMAP_2)) +
-    stat_unchull(aes(fill = main_type, color = main_type),
-                 alpha = 0.05, size = 1, lty = 2, delta = 0.25, show.legend = FALSE) +
-    geom_point(aes(color = cell_type), size = 0.2, show.legend = FALSE) +
-    scale_x_continuous(breaks = NULL) +
-    scale_y_continuous(breaks = NULL) +
-    scale_color_manual(values = cols) +
-    geom_text_repel(aes(label = main_type, color = main_type),
-                    fontface = "bold", data = main_type_med,
-                    show.legend = FALSE, size = 6) +
-    theme(aspect.ratio = 1,
-          panel.background = element_blank(),
-          panel.grid = element_blank(),
-          axis.line = element_line(arrow = arrow(type = "closed")),
-          axis.title = element_text(hjust = 0.05, size = 12))
-  ```
-- If ggunchull is not installed: `remotes::install_github("sajuukLyu/ggunchull")`
-
-#### DotPlot with RdBu Colors (from 气泡图分群和配色)
-- Select top 5 markers per cluster: `slice_max(n=5, order_by=avg_log2FC, with_ties=FALSE)` + `distinct(gene, .keep_all=TRUE)`
-- **IMPORTANT**: Ensure gene uniqueness before plotting. If Seurat's `DotPlot()` fails
-  with "duplicate row.names", use a custom implementation:
-  ```r
-  expr_data <- GetAssayData(seurat_obj, assay = "RNA", layer = "data")
-  # For each cell type, compute avg expression and pct expressed per gene
-  # Then plot with ggplot2 geom_point(aes(size=pct, color=avg))
-  ```
-- Color scheme option 1 (RdBu gradient):
-  ```r
-  scale_color_gradientn(colors = rev(brewer.pal(7, "RdBu")),
-    guide = guide_colorbar(title = "Mean expression", barwidth = 0.8, barheight = 4))
-  ```
-- Color scheme option 2 (blue-white-red diverging):
-  ```r
-  scale_color_gradientn(colors = c("#2166ac", "#f7f7f7", "#b2182b"),
-    guide = guide_colorbar(title = "Average expression"))
-  ```
-- Size and theme:
-  ```r
-  scale_size_continuous(range = c(0, 5), breaks = c(25, 50, 75, 100),
-    labels = c("25", "50", "75", "100")) +
-  guides(size = guide_legend(title = "Fraction of cells (%)",
-    override.aes = list(shape = 21, colour = "black", fill = NA, stroke = 0.5))) +
-  theme_bw() +
-  theme(strip.background = element_blank(), strip.text = element_blank(),
-    panel.spacing = unit(0.1, "lines"),
-    panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
-    panel.grid.major = element_line(color = "grey95", linewidth = 0.2),
-    axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, face = "italic"),
-    axis.text.y = element_text(size = 12, color = "black"),
-    axis.title = element_blank(),
-    plot.margin = margin(10, 10, 10, 10))
-  ```
-
-#### Multi-group Volcano Plot (from 多组差异分析火山图R)
-- For each cell type, run `FindMarkers()` between groups (e.g., Post vs Pre)
-- Combine all DE results with `cell_type` and `direction` (Up/Down/Ns) columns
-- Use jittered x-axis to separate groups: `jitter(as.numeric(as.factor(group)), amount=0.4)`
-- Key structure:
-  ```r
-  library(ggnewscale)
-  set.seed(123)
-  volc_data$jittered_group <- jitter(as.numeric(as.factor(volc_data$group)), amount = 0.4)
-  # Top genes per group/direction
-  top_genes <- volc_data %>%
-    filter(direction %in% c("Up", "Down")) %>%
-    group_by(group, direction) %>%
-    slice_max(order_by = abs(log2FC), n = 5, with_ties = FALSE) %>%
-    left_join(volc_data %>% select(group, gene, jittered_group) %>% distinct(),
-              by = c("group", "gene"))
-  ggplot(data = volc_data) +
-    geom_jitter(aes(x = jittered_group, y = log2FC, color = direction,
-                    size = abs(log2FC), alpha = abs(log2FC)), width = 0, shape = 16) +
-    geom_tile(aes(x = as.numeric(as.factor(group)), y = 0, fill = group),
-              height = 1.5, alpha = 0.6) +
-    geom_text(data = data.frame(group = unique(volc_data$group)),
-              aes(x = as.numeric(as.factor(group)), y = 0, label = group), size = 4.5) +
-    scale_fill_manual(values = c('#8dd3c7','#ffffb3','#bebada','#fb8072','#80b1d3')) +
-    ggnewscale::new_scale_fill() +
-    geom_jitter(data = top_genes,
-                aes(x = jittered_group, y = log2FC, size = abs(log2FC), fill = direction),
-                width = 0, shape = 21, stroke = 1.2, color = "black", alpha = 0.8) +
-    geom_text_repel(data = top_genes,
-                    aes(x = jittered_group, y = log2FC, label = gene),
-                    box.padding = unit(0.4, "lines"), point.padding = unit(0.2, "lines"),
-                    segment.color = "black", force = 1.5, max.overlaps = Inf) +
-    geom_hline(yintercept = c(-1, 1)) +
-    scale_y_continuous(limits = c(-10, 10)) +
-    scale_size(range = c(0.2, 5)) +
-    scale_alpha(range = c(0.05, 0.6)) +
-    scale_color_manual(values = c("Up" = "#f46d43", "Ns" = "#bdbdbd", "Down" = "#0080BB")) +
-    scale_fill_manual(values = c("Up" = "#f46d43", "Down" = "#0080BB"), guide = "none") +
-    scale_x_continuous(breaks = 1:n_groups, labels = unique(volc_data$group)) +
-    theme_bw() +
-    theme(axis.text = element_text(color = "#000000", size = 12),
-          axis.text.x = element_text(angle = 45, hjust = 1),
-          axis.title = element_text(color = "#000000", size = 14),
-          panel.grid = element_blank(),
-          legend.background = element_rect(color = "#969696"))
-  ```
-- Save at `width = 12, height = 6, dpi = 600`
+  following the same style. See `references/visualization-reference.md`.
+- For UMAPs: use scop `CellDimPlot(add_mark = TRUE)` or ggunchull + ggrepel.
+- For heatmaps: follow scop `GroupHeatmap` style (Z-score, RdBu palette).
+- For dot plots: RdBu or blue-white-red gradient, theme_bw, italic gene names.
+- For volcano plots: scop `DEtestPlot(plot_type = "volcano")` style.
 
 ### Group Label Simplification
 - After loading group information, always call `clean_group_labels()` (from
