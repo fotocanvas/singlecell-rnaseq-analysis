@@ -406,13 +406,90 @@ seurat_obj <- FindNeighbors(seurat_obj, reduction = "harmony")
 
 ---
 
+## 8. SC3s — 共识聚类加速版（Python）
+
+**用途**: SC3（Single Cell Consensus Clustering）的 Python 加速重实现（Quah & Hemberg, BMC Bioinformatics 2022），
+共识聚类可高效扩展至百万细胞。作为聚类方法选项之一（与传统分辨率 / recall / CHOIR 并列，STEP 6）。
+
+**本地源码**: `单细胞工具算法/sc3s-master.zip`（本机已安装: sc3s 0.1.1）
+
+**安装**:
+```sh
+pip install --no-deps "单细胞工具算法/sc3s-master.zip"
+# 依赖: scanpy, anndata, scikit-learn, joblib, h5py, seaborn
+# 注意: numba 要求 numpy<=2.3（本机 miniconda base 已固定 numpy 2.3.4）
+```
+
+**基本用法**（需先有 PCA；consensus 只依赖 adata.obsm["X_pca"]，不需要表达矩阵）:
+```python
+import scanpy as sc, sc3s
+sc3s.tl.consensus(adata, n_clusters=[10, 15, 20, 30], d_range=[30], n_runs=5, random_state=42)
+# 结果在 adata.obs['sc3s_10'] / adata.obs['sc3s_15'] ...
+```
+
+**与 Seurat 工作流的衔接（R -> Python -> R）**:
+1. R 侧导出 PCA embedding: `Embeddings(obj, reduction = "pca"|"harmony")` 存为 CSV
+   （83,657 细胞 × 50 PC 约 74 MB，秒级完成；无需导出表达矩阵）
+2. Python 侧: 构建 AnnData（`adata.obsm["X_pca"] = emb`, `obs_names = barcodes`）→
+   `sc3s.tl.consensus` → `adata.obs` 标签导出 CSV
+3. R 侧读回: **必须用 `AddMetaData(obj, factor(...), col.name = ...)`，
+   不要用 `obj[[cn]] <- factor(...)`**（SeuratObject 5.1 会把向量错误包装成 data.frame）
+4. 一个 n_clusters 值运行 5 次 MiniBatchKMeans + NMF 共识，8 万细胞全部 4 个 k 值约 1 分钟
+5. 多 k 扫描后用 clustree(meta.data, prefix = "sc3s_") 比较层级关系
+
+**注意事项**:
+- `d_range` 默认 25 个 PC，可指定（如 30，与 UMAP dims 一致）
+- `n_facility` 默认为 max(n_clusters) × 3（微簇数量），一般无需调整
+- labels 为整数编码，读回 Seurat 后转 factor
+- DimPlot 的 `label = TRUE` 路径在 ggplot2 4.x 下可能报
+  "Insufficient values in manual scale"，改用质心坐标 + ggrepel 手动标签更稳
+
+---
+
+## 9. COSG (COSGR) — 超快 marker 基因识别（R）
+
+**用途**: 基于余弦相似度的 marker 基因识别（Dai et al., Brief Bioinform 2022），
+比 FindAllMarkers 快几个数量级（百万细胞 < 2 分钟），marker 特异性更好。
+支持 scRNA-seq、scATAC-seq、空间转录组。Seurat v3/v4/v5 全兼容。
+
+**本地源码**: `单细胞工具算法/COSGR-main.zip`（本机已从本地安装: COSG 1.0.0，依赖 proxyC）
+
+**安装**:
+```r
+# 注意: 路径含中文时 R CMD INSTALL 会报 invalid package，先复制到 ASCII 路径
+R CMD INSTALL "D:/work/Singlecell/COSGR-main"
+```
+
+**基本用法（Seurat v5 用 layer 参数）**:
+```r
+library(COSG)
+marker_cosg <- cosg(
+  seurat_obj, groups = "all", assay = "RNA", layer = "data",
+  mu = 1, n_genes_user = 100)
+# marker_cosg$names   — 每个cluster按score排序的marker基因（data.frame, 每列一个cluster）
+# marker_cosg$scores  — 对应的cosine相似度分数
+# mu=10~100 可获得更特异的marker; remove_lowly_expressed=TRUE, expressed_pct=0.1 可过滤低表达基因
+```
+
+**注意事项**:
+- COSG 内部自动检测 Assay 类型（v3 Assay / v5 Assay5）并选择正确的取数方式
+- 若对象是 v3 风格 Assay（Layers 返回 counts/data/scale.data 单层），
+  **不要先 JoinLayers**（该函数只适用于 Assay5，对 v3 Assay 会报 UseMethod 错误）
+- 先 `Idents(obj) <- 聚类列` 再运行
+- **适用场景**: 大数据集（>5万细胞）STEP 7 marker 识别首选；FindAllMarkers 仅在小数据集或
+  需要 p 值/百分比统计时使用
+- 实测: 83,657 细胞 × 15 簇约 15 秒
+
+---
+
 ## 使用优先级
 
 在pipeline中的使用顺序：
 
 1. **ICellbioRpy** — STEP 1（如果数据格式非标准）
 2. **scDblFinder** — STEP 3（双细胞检测，必须步骤）
-3. **recall 或 CHOIR** — STEP 6（自动聚类，二选一）
-4. **scop** — STEP 6-10（可视化，贯穿后半流程）
-5. **irGSEA** — STEP 11（基因集分析）
-6. **ggunchull / ggnewscale** — STEP 6, 9（UMAP和火山图美化）
+3. **聚类方法（STEP 6，由用户选择）**: 传统分辨率 / recall / CHOIR / **SC3s**（大数据集共识聚类）
+4. **Marker 识别（STEP 7）**: **COSG**（大数据集首选）/ FindAllMarkers（需要统计检验时）
+5. **scop** — STEP 6-10（可视化，贯穿后半流程）
+6. **irGSEA** — STEP 11（基因集分析）
+7. **ggunchull / ggnewscale** — STEP 6, 9（UMAP和火山图美化）

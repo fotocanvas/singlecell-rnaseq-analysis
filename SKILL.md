@@ -12,7 +12,7 @@ description: >
   (7) removing doublets from scRNA-seq data, (8) gene set enrichment analysis
   on single-cell data. The pipeline supports multiple input formats, automated
   checkpointing, human-in-the-loop cell annotation, species-aware QC, and
-  multiple clustering strategies (manual, recall, CHOIR).
+  multiple clustering strategies (manual, recall, CHOIR, SC3s).
 ---
 
 # Single-cell RNA-seq Analysis Pipeline
@@ -22,8 +22,9 @@ description: >
 This skill provides a complete R/Seurat-based single-cell RNA-seq analysis
 pipeline. It reads data in multiple formats, performs species-aware QC,
 mandatory doublet removal with scDblFinder, normalization, dimensionality
-reduction, flexible clustering (manual/recall/CHOIR), marker gene
-identification, human-in-the-loop cell annotation, differential expression
+reduction, flexible clustering (manual/recall/CHOIR/SC3s), fast marker gene
+identification (COSG or FindAllMarkers),
+human-in-the-loop cell annotation, differential expression
 analysis, cell proportion analysis, gene set enrichment analysis, and produces
 publication-quality visualizations using scop and custom ggplot2 functions.
 
@@ -131,7 +132,7 @@ between Steps 7 and 8.
 **Step 6: Dimensionality Reduction and Clustering**
 - RunUMAP (dims = 1:30) with `reduction = "harmony"`
 - Build neighbor graph (FindNeighbors) with `reduction = "harmony"`
-- **Present user with 3 clustering options** (via AskUserQuestion):
+- **Present user with 4 clustering options** (via AskUserQuestion):
 
   **Option 1 -- Traditional Resolution**:
   - User specifies one or more resolution values (e.g., 0.1, 0.3, 0.5, 1.0)
@@ -154,13 +155,29 @@ between Steps 7 and 8.
   - Can use pre-computed harmony reduction: `reduction = "harmony"`
   - See `references/tool-packages.md` for full parameter reference
 
+  **Option 4 -- SC3s (Consensus Clustering, Python)**:
+  - Use `sc3s.tl.consensus(adata, n_clusters = ...)` -- accelerated SC3
+    consensus clustering (MiniBatchKMeans + NMF), scales to millions of cells
+  - Published in BMC Bioinformatics (2022)
+  - Requires exporting PCA embeddings from Seurat to AnnData (no expression
+    matrix needed), then reading cluster labels back into Seurat; see
+    `references/tool-packages.md` for the R -> Python -> R workflow
+  - Run multiple k values (e.g. [10, 15, 20, 30]) + clustree for comparison
+
 - Generate publication-quality UMAP plots using scop `CellDimPlot()` or
   ggunchull + ggrepel style (see `references/visualization-reference.md`)
 - Save checkpoint: `checkpoint_06_clustering.RData`
 
 **Step 7: Marker Gene Identification**
-- JoinLayers() for Seurat v5 compatibility
-- FindAllMarkers (only.pos = TRUE, min.pct = 0.25, logfc.threshold = 0.25)
+- JoinLayers() for Seurat v5 compatibility (only if Assay5 with split layers)
+- For large datasets (>50k cells), prefer **COSG** (`references/tool-packages.md`):
+  ```r
+  marker_cosg <- cosg(seurat_obj, groups = "all", assay = "RNA",
+                      layer = "data", mu = 1, n_genes_user = 100)
+  ```
+  ultra-fast (million cells in <2 min), high specificity; results in
+  `marker_cosg$names` / `marker_cosg$scores`; `mu = 10~100` for more specific markers
+- Otherwise FindAllMarkers (only.pos = TRUE, min.pct = 0.25, logfc.threshold = 0.25)
 - Extract top 10 markers per cluster
 - Generate marker heatmap and dot plot using scop `GroupHeatmap()` or
   custom scop-style implementations. See `references/visualization-reference.md`.
@@ -231,12 +248,21 @@ explicit user confirmation and annotation input.
 - Use per-sample mode (`samples = "sample"`) for robust detection.
 
 ### Clustering Strategy
-- **Present 3 options** to the user and let them choose:
+- **Always ask the user to choose the clustering method before clustering**
+  and let them pick:
   1. Traditional resolution (user specifies values)
   2. recall (auto, AJHG 2025)
   3. CHOIR (hierarchical auto, Nature Genetics)
+  4. SC3s (consensus, Python, BMC Bioinformatics 2022)
 - Default recommendation: recall for most datasets, CHOIR for complex tissues
-  with expected hierarchical structure.
+  with expected hierarchical structure, SC3s for very large datasets or when
+  consensus-cluster stability is desired.
+
+### Marker Gene Identification
+- **COSG is the default for large datasets (>50k cells)**: cosine
+  similarity-based, ultra-fast, high specificity.
+- FindAllMarkers only for small datasets or when p-values / percent statistics
+  are required.
 
 ### Visualization Standards
 - **Prefer scop functions** when the package is available:
@@ -274,4 +300,4 @@ explicit user confirmation and annotation input.
 - `analysis-steps.md` - Detailed description of all steps with parameters
 - `r-package-versions.md` - Installed R package versions (read before coding)
 - `visualization-reference.md` - Visualization code patterns and color schemes
-- `tool-packages.md` - External tool packages (recall, CHOIR, scDblFinder, scop, irGSEA, ICellbioRpy)
+- `tool-packages.md` - External tool packages (recall, CHOIR, SC3s, COSG, scDblFinder, scop, irGSEA, ICellbioRpy)
